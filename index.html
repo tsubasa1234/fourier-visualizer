@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>フーリエ級数ビジュアライザ</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f0f0f;
+      color: #e0e0e0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 2rem 1rem;
+    }
+
+    h1 {
+      font-size: 1.25rem;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      color: #bbb;
+      margin-bottom: 1.5rem;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1rem 1.5rem;
+      margin-bottom: 1rem;
+      width: 100%;
+      max-width: 760px;
+    }
+
+    .control-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    label {
+      font-size: 13px;
+      color: #888;
+      white-space: nowrap;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 3px;
+      background: #333;
+      border-radius: 2px;
+      outline: none;
+      width: 120px;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #7F77DD;
+      cursor: pointer;
+    }
+
+    .value {
+      font-size: 13px;
+      font-weight: 500;
+      min-width: 36px;
+      color: #ccc;
+    }
+
+    .wave-buttons {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 1.25rem;
+    }
+
+    button {
+      font-size: 12px;
+      padding: 5px 14px;
+      border: 1px solid #333;
+      border-radius: 6px;
+      background: transparent;
+      color: #888;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+      font-family: inherit;
+    }
+
+    button:hover {
+      background: #1e1e1e;
+      color: #ccc;
+    }
+
+    button.active {
+      background: #1e1a3a;
+      border-color: #534AB7;
+      color: #AFA9EC;
+    }
+
+    canvas {
+      border: 1px solid #222;
+      border-radius: 8px;
+      display: block;
+      max-width: 760px;
+      width: 100%;
+    }
+
+    footer {
+      margin-top: 1.5rem;
+      font-size: 11px;
+      color: #444;
+    }
+  </style>
+</head>
+<body>
+
+<h1>フーリエ級数ビジュアライザ</h1>
+
+<div class="controls">
+  <div class="control-group">
+    <label>高調波数</label>
+    <input type="range" id="harmonics" min="1" max="20" value="5" step="1" />
+    <span id="harm-out" class="value">5</span>
+  </div>
+  <div class="control-group">
+    <label>速度</label>
+    <input type="range" id="speed" min="0.2" max="3" value="1" step="0.1" style="width:90px;" />
+    <span id="speed-out" class="value">1.0x</span>
+  </div>
+</div>
+
+<div class="wave-buttons">
+  <button id="btn-square" class="active" onclick="setWave('square')">矩形波</button>
+  <button id="btn-sawtooth" onclick="setWave('sawtooth')">のこぎり波</button>
+  <button id="btn-triangle" onclick="setWave('triangle')">三角波</button>
+</div>
+
+<canvas id="c"></canvas>
+
+<footer>Fourier Series Visualizer — built with p5.js</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+<script>
+let waveType = 'square';
+let nHarmonics = 5;
+let speedVal = 1.0;
+
+function setWave(type) {
+  waveType = type;
+  wave = [];
+  ['square', 'sawtooth', 'triangle'].forEach(t => {
+    document.getElementById('btn-' + t).classList.toggle('active', t === type);
+  });
+}
+
+document.getElementById('harmonics').addEventListener('input', function () {
+  nHarmonics = +this.value;
+  document.getElementById('harm-out').textContent = nHarmonics;
+  wave = [];
+});
+document.getElementById('speed').addEventListener('input', function () {
+  speedVal = +this.value;
+  document.getElementById('speed-out').textContent = speedVal.toFixed(1) + 'x';
+});
+
+function getCoefficients(type, n) {
+  const coeffs = [];
+  for (let k = 1; k <= n; k++) {
+    let amp = 0, freq = k;
+    if (type === 'square') {
+      if (k % 2 === 1) amp = 4 / (Math.PI * k);
+    } else if (type === 'sawtooth') {
+      amp = (k % 2 === 0 ? -1 : 1) * 2 / (Math.PI * k);
+    } else if (type === 'triangle') {
+      if (k % 2 === 1) {
+        amp = (((k - 1) / 2) % 2 === 0 ? 1 : -1) * 8 / (Math.PI * Math.PI * k * k);
+      }
+    }
+    if (amp !== 0) coeffs.push({ amp, freq });
+  }
+  return coeffs;
+}
+
+let t = 0;
+let wave = [];
+const WAVE_LEN = 400;
+const CANVAS_H = 360;
+
+const sketch = (p) => {
+  let W, H;
+  let circleX, circleY, waveStartX;
+
+  p.setup = () => {
+    const canvasEl = document.getElementById('c');
+    W = Math.min(canvasEl.offsetWidth, 760);
+    H = CANVAS_H;
+    p.createCanvas(W, H, canvasEl);
+    p.pixelDensity(window.devicePixelRatio || 1);
+    circleX = W * 0.28;
+    circleY = H / 2;
+    waveStartX = W * 0.56;
+  };
+
+  p.windowResized = () => {
+    const canvasEl = document.getElementById('c');
+    W = Math.min(canvasEl.offsetWidth, 760);
+    circleX = W * 0.28;
+    waveStartX = W * 0.56;
+    p.resizeCanvas(W, CANVAS_H);
+    wave = [];
+  };
+
+  p.draw = () => {
+    p.background('#0f0f0f');
+
+    const coeffs = getCoefficients(waveType, nHarmonics);
+    const totalAmp = coeffs.reduce((s, c) => s + Math.abs(c.amp), 0) || 1;
+    const scale = Math.min(90, (H * 0.4) / totalAmp);
+
+    let x = circleX;
+    let y = circleY;
+
+    for (const c of coeffs) {
+      const r = Math.abs(c.amp) * scale;
+      p.noFill();
+      p.stroke('#222');
+      p.strokeWeight(0.8);
+      p.ellipse(x, y, r * 2, r * 2);
+
+      const angle = c.freq * t * speedVal + (c.amp < 0 ? Math.PI : 0);
+      const nx = x + r * Math.cos(angle);
+      const ny = y + r * Math.sin(angle);
+
+      p.stroke('#7F77DD');
+      p.strokeWeight(1.5);
+      p.line(x, y, nx, ny);
+
+      p.fill('#534AB7');
+      p.noStroke();
+      p.circle(nx, ny, 4);
+
+      x = nx;
+      y = ny;
+    }
+
+    wave.unshift(y);
+    if (wave.length > WAVE_LEN) wave.pop();
+
+    p.stroke('#1D9E75');
+    p.strokeWeight(0.8);
+    p.drawingContext.setLineDash([4, 4]);
+    p.line(x, y, waveStartX, wave[0]);
+    p.drawingContext.setLineDash([]);
+
+    p.noFill();
+    p.stroke('#1D9E75');
+    p.strokeWeight(1.8);
+    p.beginShape();
+    for (let i = 0; i < wave.length; i++) {
+      const wx = waveStartX + i * ((W - waveStartX - 12) / WAVE_LEN);
+      p.vertex(wx, wave[i]);
+    }
+    p.endShape();
+
+    p.fill('#1D9E75');
+    p.noStroke();
+    p.circle(waveStartX, wave[0], 6);
+
+    t += 0.025;
+  };
+};
+
+new p5(sketch);
+</script>
+</body>
+</html>
